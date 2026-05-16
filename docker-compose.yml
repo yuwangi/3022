@@ -1,0 +1,72 @@
+version: '3.8'
+
+services:
+  db:
+    image: public.ecr.aws/docker/library/mysql:8.0
+    container_name: riskcontrol_db
+    environment:
+      MYSQL_ROOT_PASSWORD: root123456
+      MYSQL_DATABASE: riskcontrol
+      MYSQL_CHARSET: utf8mb4
+      MYSQL_COLLATION: utf8mb4_unicode_ci
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    volumes:
+      - db_data:/var/lib/mysql
+    networks:
+      - riskcontrol_net
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-u", "root", "-proot123456"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: riskcontrol_backend
+    environment:
+      DATABASE_URL: "mysql://root:root123456@db:3306/riskcontrol"
+      JWT_SECRET: "riskcontrol-jwt-secret-2024-longmao"
+      JWT_EXPIRES_IN: "24h"
+      PORT: 8022
+      NODE_ENV: production
+      FRONTEND_URL: "http://localhost:3022"
+    ports:
+      - "8022:8022"
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - uploads_data:/app/uploads
+    networks:
+      - riskcontrol_net
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        # VITE_API_URL will be empty, defaulting to '/api' in frontend code
+        # This ensures requests go to Nginx on port 3022, which proxies to backend:8022/api/
+        VITE_API_URL: ""
+    container_name: riskcontrol_frontend
+    ports:
+      - "3022:80"
+    depends_on:
+      - backend
+    networks:
+      - riskcontrol_net
+    restart: unless-stopped
+
+volumes:
+  db_data:
+    driver: local
+  uploads_data:
+    driver: local
+
+networks:
+  riskcontrol_net:
+    driver: bridge

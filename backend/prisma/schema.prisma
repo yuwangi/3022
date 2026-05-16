@@ -1,0 +1,246 @@
+// This is your Prisma schema file
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// 用户表
+model User {
+  id        Int      @id @default(autoincrement())
+  username  String   @unique @db.VarChar(100)
+  password  String   @db.VarChar(255)
+  realName  String   @db.VarChar(100) @map("real_name")
+  role      UserRole @default(RISK_OFFICER)
+  email     String?  @db.VarChar(200)
+  phone     String?  @db.VarChar(20)
+  dept      String?  @db.VarChar(100)
+  isActive  Boolean  @default(true) @map("is_active")
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  // 关联
+  sqlTasks       SqlTask[]       @relation("TaskCreator")
+  assignedTasks  SqlTask[]       @relation("TaskAssignee")
+  assignedPoints RiskPoint[]     @relation("AssignedOfficer")
+  riskRecords    RiskRecord[]    @relation("BusinessOwner")
+  comments       RiskComment[]
+  execLogs       TaskExecLog[]
+
+  @@map("users")
+}
+
+enum UserRole {
+  ADMIN        // 管理员
+  RISK_OFFICER // 风控专员
+  BIZ_OWNER    // 业务负责人
+}
+
+// 风控SQL任务表
+model SqlTask {
+  id            Int          @id @default(autoincrement())
+  name          String       @db.VarChar(200)
+  description   String?      @db.Text
+  riskType      String       @db.VarChar(100) @map("risk_type")
+  bizLine       String       @db.VarChar(100) @map("biz_line")
+  sqlContent    String       @db.LongText @map("sql_content")
+  cronExpr      String       @db.VarChar(100) @map("cron_expr")
+  cronDesc      String?      @db.VarChar(200) @map("cron_desc")
+  version       Int          @default(1)
+  isActive      Boolean      @default(true) @map("is_active")
+  priority      TaskPriority @default(MEDIUM)
+  creatorId     Int          @map("creator_id")
+  assigneeId    Int?         @map("assignee_id")
+  lastRunAt     DateTime?    @map("last_run_at")
+  nextRunAt     DateTime?    @map("next_run_at")
+  createdAt     DateTime     @default(now()) @map("created_at")
+  updatedAt     DateTime     @updatedAt @map("updated_at")
+
+  // 关联
+  creator    User          @relation("TaskCreator", fields: [creatorId], references: [id])
+  assignee   User?         @relation("TaskAssignee", fields: [assigneeId], references: [id])
+  execLogs   TaskExecLog[]
+  riskPoints RiskPoint[]
+  versions   SqlTaskVersion[]
+
+  @@map("sql_tasks")
+}
+
+enum TaskPriority {
+  HIGH
+  MEDIUM
+  LOW
+}
+
+// SQL任务版本历史
+model SqlTaskVersion {
+  id         Int      @id @default(autoincrement())
+  taskId     Int      @map("task_id")
+  version    Int
+  sqlContent String   @db.LongText @map("sql_content")
+  cronExpr   String   @db.VarChar(100) @map("cron_expr")
+  note       String?  @db.Text
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  task SqlTask @relation(fields: [taskId], references: [id])
+
+  @@map("sql_task_versions")
+}
+
+// 任务执行日志
+model TaskExecLog {
+  id          Int         @id @default(autoincrement())
+  taskId      Int         @map("task_id")
+  execType    ExecType    @default(AUTO) @map("exec_type")
+  status      ExecStatus  @default(RUNNING)
+  startAt     DateTime    @default(now()) @map("start_at")
+  endAt       DateTime?   @map("end_at")
+  duration    Int?        // 执行时长(ms)
+  resultCount Int?        @default(0) @map("result_count")
+  errorMsg    String?     @db.Text @map("error_msg")
+  operatorId  Int?        @map("operator_id")
+  createdAt   DateTime    @default(now()) @map("created_at")
+
+  task     SqlTask @relation(fields: [taskId], references: [id])
+  operator User?   @relation(fields: [operatorId], references: [id])
+
+  @@map("task_exec_logs")
+}
+
+enum ExecType {
+  AUTO   // 自动调度
+  MANUAL // 手动触发
+}
+
+enum ExecStatus {
+  RUNNING
+  SUCCESS
+  FAILED
+}
+
+// 风险点表
+model RiskPoint {
+  id           Int              @id @default(autoincrement())
+  taskId       Int              @map("task_id")
+  batchNo      String           @db.VarChar(100) @map("batch_no")
+  riskType     String           @db.VarChar(100) @map("risk_type")
+  bizLine      String           @db.VarChar(100) @map("biz_line")
+  subject      String           @db.VarChar(500)
+  detail       String?          @db.LongText
+  amount       Decimal?         @db.Decimal(18, 2)
+  currency     String?          @db.VarChar(10)
+  riskLevel    RiskLevel        @default(MEDIUM) @map("risk_level")
+  status       RiskPointStatus  @default(PENDING)
+  assigneeId   Int?             @map("assignee_id")
+  reviewNote   String?          @db.Text @map("review_note")
+  reviewedAt   DateTime?        @map("reviewed_at")
+  closedAt     DateTime?        @map("closed_at")
+  closedReason String?          @db.Text @map("closed_reason")
+  createdAt    DateTime         @default(now()) @map("created_at")
+  updatedAt    DateTime         @updatedAt @map("updated_at")
+
+  task       SqlTask      @relation(fields: [taskId], references: [id])
+  assignee   User?        @relation("AssignedOfficer", fields: [assigneeId], references: [id])
+  riskRecord RiskRecord?
+  archive    RiskArchive?
+
+  @@map("risk_points")
+}
+
+enum RiskLevel {
+  HIGH
+  MEDIUM
+  LOW
+}
+
+enum RiskPointStatus {
+  PENDING      // 待审核
+  REVIEWING    // 审核中
+  NO_RISK      // 无风险(闭环)
+  HAS_RISK     // 有风险(推送业务)
+  HANDLING     // 处理中
+  CLOSED       // 已闭环
+}
+
+// 风险处置记录
+model RiskRecord {
+  id           Int              @id @default(autoincrement())
+  riskPointId  Int              @unique @map("risk_point_id")
+  bizOwnerId   Int?             @map("biz_owner_id")
+  status       RiskRecordStatus @default(PENDING)
+  handleNote   String?          @db.Text @map("handle_note")
+  handleResult String?          @db.Text @map("handle_result")
+  submittedAt  DateTime?        @map("submitted_at")
+  reviewedAt   DateTime?        @map("reviewed_at")
+  reviewNote   String?          @db.Text @map("review_note")
+  createdAt    DateTime         @default(now()) @map("created_at")
+  updatedAt    DateTime         @updatedAt @map("updated_at")
+
+  riskPoint   RiskPoint        @relation(fields: [riskPointId], references: [id])
+  bizOwner    User?            @relation("BusinessOwner", fields: [bizOwnerId], references: [id])
+  attachments RiskAttachment[]
+  comments    RiskComment[]
+
+  @@map("risk_records")
+}
+
+enum RiskRecordStatus {
+  PENDING    // 待处理
+  HANDLING   // 处理中
+  SUBMITTED  // 已提交
+  APPROVED   // 审核通过
+  REJECTED   // 审核驳回
+}
+
+// 处置附件
+model RiskAttachment {
+  id           Int      @id @default(autoincrement())
+  riskRecordId Int      @map("risk_record_id")
+  fileName     String   @db.VarChar(500) @map("file_name")
+  fileSize     Int      @map("file_size")
+  filePath     String   @db.VarChar(1000) @map("file_path")
+  mimeType     String?  @db.VarChar(200) @map("mime_type")
+  uploaderId   Int?     @map("uploader_id")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  riskRecord RiskRecord @relation(fields: [riskRecordId], references: [id])
+
+  @@map("risk_attachments")
+}
+
+// 沟通评论
+model RiskComment {
+  id           Int      @id @default(autoincrement())
+  riskRecordId Int      @map("risk_record_id")
+  userId       Int      @map("user_id")
+  content      String   @db.Text
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  riskRecord RiskRecord @relation(fields: [riskRecordId], references: [id])
+  user       User       @relation(fields: [userId], references: [id])
+
+  @@map("risk_comments")
+}
+
+// 风险归档表
+model RiskArchive {
+  id           Int       @id @default(autoincrement())
+  riskPointId  Int       @unique @map("risk_point_id")
+  riskType     String    @db.VarChar(100) @map("risk_type")
+  bizLine      String    @db.VarChar(100) @map("biz_line")
+  subject      String    @db.VarChar(500)
+  riskLevel    RiskLevel @map("risk_level")
+  finalStatus  String    @db.VarChar(50) @map("final_status")
+  handleResult String?   @db.Text @map("handle_result")
+  duration     Int?      // 处理周期(天)
+  archivedAt   DateTime  @default(now()) @map("archived_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+
+  riskPoint RiskPoint @relation(fields: [riskPointId], references: [id])
+
+  @@map("risk_archives")
+}
